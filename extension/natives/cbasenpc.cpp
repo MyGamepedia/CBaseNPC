@@ -2,35 +2,22 @@
 #include "cbasenpc_internal.h"
 #include "npc_tools_internal.h"
 #include "cbasenpc.hpp"
+#include "npcregistry.h"
 
 namespace natives::cbasenpc {
 
 namespace thenpcs {
 
 cell_t IsValidNPC(IPluginContext* context, const cell_t * params) {
-	if (params[2] < 0 || params[2] >= MAX_NPCS) {
-		return 0;
-	}	
-
-	CExtNPC *npc = g_objNPC[params[2]];
-	if (!npc || !(npc->GetEntity())) {
-		return 0;
-	}
-
-	return 1;
+	return GetRegisteredNPC(params[2]) ? 1 : 0;
 }
 
 cell_t FindNPCByEntIndex(IPluginContext* context, const cell_t * params) {
-	if (params[2] <= 0 || params[2] >= (sizeof(g_objNPC2) / sizeof(CExtNPC*))) {
-		return INVALID_NPC_ID;
-	}
-
+	// SourceMod accepts raw entity indices and serial-qualified references,
+	// including references to server-only entities without an edict.
 	CBaseEntity* ent = gamehelpers->ReferenceToEntity(params[2]);
-	if (!ent || !g_objNPC2[params[2]] || g_objNPC2[params[2]]->GetEntity() != ent) {
-		return INVALID_NPC_ID;
-	}
-
-	return g_objNPC2[params[2]]->GetID();
+	CExtNPC* npc = FindRegisteredNPC(ent);
+	return npc ? npc->GetID() : INVALID_NPC_ID;
 }
 
 void setup(std::vector<sp_nativeinfo_t>& natives) {
@@ -206,25 +193,6 @@ void setup(std::vector<sp_nativeinfo_t>& natives) {
 	natives.insert(natives.end(), std::begin(list), std::end(list));
 }
 
-}
-
-inline CExtNPC* GetExtNPC(IPluginContext* context, cell_t param) {
-	if (param == INVALID_NPC_ID) {
-		context->ThrowNativeError("Native called with INVALID_NPC index !");
-		return nullptr;
-	}
-
-	if (param < 0 || param >= (sizeof(g_objNPC2) / sizeof(CExtNPC*))) {
-		context->ThrowNativeError("Npc index (%d) is out of bounds !", param);
-		return nullptr;
-	}
-
-	CExtNPC* npc = g_objNPC[param];
-	if (!npc) {
-		context->ThrowNativeError("Invalid NPC (%d) !", param);
-		return nullptr;
-	}
-	return npc;
 }
 
 cell_t GetEntity(IPluginContext* context, const cell_t * params) {

@@ -329,7 +329,7 @@ void CBaseNPCExt::OnEntityDestroyed(CBaseEntity* pEntity) {
 		return;
 	}
 
-	g_pCBaseNPCTools->DeleteNPCByEntIndex(gamehelpers->EntityToBCompatRef(pEntity));
+	g_pCBaseNPCTools->DeleteNPCByEntIndex(GetNPCEntityIndex(pEntity));
 
 	auto iIndex = g_EntitiesHooks.Find(gamehelpers->EntityToReference(pEntity));
 	if (g_EntitiesHooks.IsValidIndex(iIndex)) {
