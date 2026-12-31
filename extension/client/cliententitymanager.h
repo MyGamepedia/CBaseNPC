@@ -118,6 +118,9 @@ public:
   void FlushPendingCreates();
   void PurgeEntities();
   ClientClass* Hook_GetClientClass();
+#if defined(__linux__)
+  ClientClass* Hook_GetClientClassPrimary();
+#endif
   void Hook_Release();
   void Hook_FrameStageNotify(ClientFrameStage_t stage);
   void Hook_LevelShutdown();
@@ -138,7 +141,7 @@ private:
     unsigned char* sidecar = nullptr;
     size_t sidecarSize = 0;
     int networkSlot = -1;
-    int classHook = 0, releaseHook = 0;
+    int classHook = 0, releaseHook = 0, primaryClassHook = 0;
     bool createdNotified = false, postConstructed = false, removeNotified = false;
   };
 

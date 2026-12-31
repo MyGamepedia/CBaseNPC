@@ -18,21 +18,21 @@ cell_t iUpdateOnRemove(IPluginContext* context, const cell_t* params) {
 }
 
 cell_t NetworkProp(IPluginContext* context, const cell_t* params) {
-	auto entity = Get(context, params[1]);
-	if (!entity) {
+	const int entityIndex = UsesWidePawnAddress( context ) ? 2 : 1;
+	CBaseEntity *pEntity = Get( context, params[entityIndex] );
+	if ( !pEntity )
 		return 0;
-	}
 
-	return PtrToPawnAddress(entity->NetworkProp());
+	return ReturnPawnAddress( context, params, pEntity->NetworkProp() );
 }
 
 cell_t CollisionProp(IPluginContext* context, const cell_t* params) {
-	auto entity = Get(context, params[1]);
-	if (!entity) {
+	const int entityIndex = UsesWidePawnAddress( context ) ? 2 : 1;
+	CBaseEntity *pEntity = Get( context, params[entityIndex] );
+	if ( !pEntity )
 		return 0;
-	}
 
-	return PtrToPawnAddress(entity->CollisionProp());
+	return ReturnPawnAddress( context, params, pEntity->CollisionProp() );
 }
 
 cell_t DispatchUpdateTransmitState(IPluginContext* context, const cell_t* params) {
@@ -309,7 +309,9 @@ cell_t NetworkStateChangedVar(IPluginContext* context, const cell_t* params) {
 		return 0;
 	}
 
-	entity->NetworkStateChanged(PawnAddressToPtr(params[2]));
+	void *pVariable = ReadPawnAddress( context, params[2] );
+	if ( pVariable )
+		entity->NetworkStateChanged( pVariable );
 	return 0;
 }
 

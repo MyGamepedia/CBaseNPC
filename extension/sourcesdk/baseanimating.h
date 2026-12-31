@@ -12,6 +12,10 @@ class CBaseAnimating : public CBaseEntity
 public:
 	static bool Init(SourceMod::IGameConfig* config, char* error, size_t maxlength, datamap_t* dataMap = nullptr);
 
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+	static void RestoreEventLimits();
+#endif
+
 	float GetModelScale() const;
 
 	inline CStudioHdr* GetModelPtr() { return *m_pStudioHdr(); };

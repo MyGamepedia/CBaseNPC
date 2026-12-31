@@ -774,23 +774,17 @@ void IEntityDataMapInputFuncDelegate::Alloc()
 		0x5d,									// pop ebp
 		0xc2, 0x04, 0x00						// ret 4
 #else
-		// GCC __thiscall
+		// SysV i386 passes this on the stack. Reserve 12 bytes before the
+		// three arguments so ESP is 16-byte aligned at the nested call.
 		0x55,									// push ebp
 		0x89, 0xE5,								// mov ebp, esp
-		0x52,									// push edx
-		0x57,									// push edi
-		0x8B, 0x7D, 0x0C,						// mov edi, [ebp+12] (inputdata_t*)
-		0x57,									// push edi
-		0x8B, 0x7D, 0x08,						// mov edi, [ebp+8] (CBaseEntity*)
-		0x57,									// push edi
+		0x83, 0xEC, 0x0C,						// sub esp, 12
+		0xFF, 0x75, 0x0C,						// push [ebp+12] (inputdata_t*)
+		0xFF, 0x75, 0x08,						// push [ebp+8] (CBaseEntity*)
 		0x68, 0, 0, 0, 0,						// push thisAddr
 		0xBA, 0, 0, 0, 0,						// mov edx, callFuncAddr
 		0xFF, 0xD2,								// call edx
-		0x83, 0xC4, 0x0C,						// add esp,12
-		0x5A,									// pop edi
-		0x5F,									// pop edx
-		0x89, 0xEC,								// mov esp, ebp
-		0x5D,									// pop ebp
+		0xC9,									// leave
 		0xC3									// ret
 #endif
 	};
@@ -806,8 +800,8 @@ void IEntityDataMapInputFuncDelegate::Alloc()
 		*((uint32_t*)(&funcBytes[11])) = thisAddr;
 		*((uint32_t*)(&funcBytes[16])) = callFuncAddr;
 #else
-		*((uint32_t*)(&funcBytes[14])) = thisAddr;
-		*((uint32_t*)(&funcBytes[19])) = callFuncAddr;
+		memcpy( &funcBytes[13], &thisAddr, sizeof( thisAddr ) );
+		memcpy( &funcBytes[18], &callFuncAddr, sizeof( callFuncAddr ) );
 #endif
 
 		memcpy(m_pInputFuncPtr, funcBytes, m_iInputFuncSize);
@@ -962,8 +956,14 @@ void IEntityDataMapContainer::DefineInputFunc(const char* name, fieldtype_t fiel
 
 	m_pEntityInputFuncDelegates.AddToTail(pDelegate);
 	
+#if defined(__linux__) && defined(__i386__)
+	// Itanium non-virtual member pointer: code address and zero this adjustment.
+	static_assert( sizeof( typeDesc.inputFunc ) == 2 * sizeof( void * ), "Unexpected inputfunc_t ABI" );
+	memcpy( &typeDesc.inputFunc, &pDelegate->m_pInputFuncPtr, sizeof( void * ) );
+#else
 	// this shuts up the compiler
 	*(uint32_t*)(&(typeDesc.inputFunc)) = (uint32_t)pDelegate->m_pInputFuncPtr;
+#endif
 
 	m_vecEntityDataTypeDescriptors.AddToTail(typeDesc);
 }

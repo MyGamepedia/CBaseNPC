@@ -169,15 +169,14 @@ bool CBaseEntity::Init(SourceMod::IGameConfig* config, char* error, size_t maxle
 		else  
 		{  
 	#if SOURCE_ENGINE == SE_BMS && defined(__linux__)  
-			// BMS Linux: g_TouchTrace uses EBX-relative PIC addressing,  
-			// no embedded absolute address in the function — resolve via data symbol directly.  
-			void* gTouchTraceAddr = nullptr;  
-			if (!config->GetMemSig("g_TouchTrace", &gTouchTraceAddr) || !gTouchTraceAddr)  
-			{  
-				snprintf(error, maxlength, "Couldn't find g_TouchTrace symbol!");  
-				return false;  
-			}  
-			g_pTouchTrace = reinterpret_cast<trace_t*>(gTouchTraceAddr);  
+			// The address entry accounts for the EBX-relative store in the stripped server.
+			void *pTrace = nullptr;
+			if ( !config->GetAddress( "g_TouchTrace", &pTrace ) || !pTrace )
+			{
+				snprintf( error, maxlength, "Couldn't resolve g_TouchTrace!" );
+				return false;
+			}
+			g_pTouchTrace = static_cast<trace_t *>( pTrace );
 	#else  
 			snprintf(error, maxlength, "Couldn't find offset for g_TouchTrace ptr!");  
 			return false;  
@@ -203,6 +202,10 @@ bool CBaseEntity::Init(SourceMod::IGameConfig* config, char* error, size_t maxle
 	OFFSETVAR_DATA(CBaseEntity, m_nLastThinkTick);
 	OFFSETVAR_DATA(CBaseEntity, m_nNextThinkTick);
 	OFFSETVAR_DATA(CBaseEntity, m_aThinkFunctions);
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+	// The native constructor places m_Network at 0x14 and the datamap puts m_iClassname at 0x64.
+	static_assert( sizeof( CServerNetworkProperty ) == 0x50, "Unexpected BMS network property ABI" );
+#endif
 	// m_Network is always located right before m_iClassname
 	VAR_OFFSET_SET(m_Network, VAR_OFFSET(m_iClassname) - sizeof(CServerNetworkProperty));
 	OFFSETVAR_DATA(CBaseEntity, m_spawnflags);
@@ -810,6 +813,9 @@ void CBaseEntity::SetLocalAngles(const QAngle& angles)
 
 void CBaseEntity::Unload()
 {
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+	CBaseAnimating::RestoreEventLimits();
+#endif
 #if !defined(__linux__) && SOURCE_ENGINE != SE_BMS
     if (g_pSimThink_EntityChangedDetour != nullptr)
     {

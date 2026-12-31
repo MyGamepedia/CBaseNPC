@@ -16,7 +16,12 @@ bool CBaseEntityOutput::Init(SourceMod::IGameConfig* config, char* error, size_t
 	uint8_t* addr;
 
 	// g_EntityListPool
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+	// The stripped server exposes the pool through ParseEventAction's PIC reference.
+	if ( config->GetAddress( "g_EntityListPool", reinterpret_cast<void **>( &addr ) ) && addr )
+#else
 	if (config->GetMemSig("g_EntityListPool", (void**)&addr) && addr)
+#endif
 	{
 #ifndef WIN32
 		g_pEntityListPool = reinterpret_cast<CUtlMemoryPool*>(addr);

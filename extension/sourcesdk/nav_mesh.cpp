@@ -90,6 +90,14 @@ bool CNavMesh::Init(SourceMod::IGameConfig* config, char* error, size_t maxlengt
 	}
 
 	g_pNavMeshLoad->EnableDetour();
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+	if ( !g_pNavMeshLoad->IsEnabled() )
+	{
+		Unload();
+		snprintf( error, maxlength, "Failed to enable CNavMesh::Load detour!" );
+		return false;
+	}
+#endif
 
 	g_pSM->LogMessage(
 		myself,

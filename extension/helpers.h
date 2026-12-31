@@ -173,6 +173,67 @@ inline void* PawnAddressToPtr(cell_t addr) {
 #endif
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Only natives declared as Address use SourcePawn's hidden int64 buffer.
+//          Methodmap handles and the C++ adapter still use individual cells.
+//-----------------------------------------------------------------------------
+inline bool UsesWidePawnAddress( IPluginContext *pContext )
+{
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__) && defined(__i386__)
+	return pContext->GetRuntime()->FindPubvarByName( "__Int64_Address__", nullptr ) == SP_ERROR_NONE;
+#else
+	return false;
+#endif
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Zero-extend native i386 pointers when returning a SourcePawn Address.
+//-----------------------------------------------------------------------------
+inline cell_t ReturnPawnAddress( IPluginContext *pContext, const cell_t *pParams, const void *pAddress )
+{
+	if ( UsesWidePawnAddress( pContext ) )
+	{
+		cell_t *pOutput = nullptr;
+		const int error = pContext->LocalToPhysAddr( pParams[1], &pOutput );
+		if ( error != SP_ERROR_NONE )
+			return pContext->ThrowNativeErrorEx( error, "Could not write Address return value" );
+
+		const int64_t value = reinterpret_cast<uintptr_t>( pAddress );
+		memcpy( pOutput, &value, sizeof( value ) );
+	}
+	return PtrToPawnAddress( pAddress );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Decode an Address argument without treating a Pawn local as a pointer.
+//-----------------------------------------------------------------------------
+inline void *ReadPawnAddress( IPluginContext *pContext, cell_t argument )
+{
+	if ( !UsesWidePawnAddress( pContext ) )
+		return PawnAddressToPtr( argument );
+
+	cell_t *pInput = nullptr;
+	const int error = pContext->LocalToPhysAddr( argument, &pInput );
+	if ( error != SP_ERROR_NONE )
+	{
+		pContext->ThrowNativeErrorEx( error, "Could not read Address argument" );
+		return nullptr;
+	}
+
+	return PawnAddressToPtr( pInput[0] );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Match the receiving plugin's Address format for callback arguments.
+//-----------------------------------------------------------------------------
+inline void PushPawnAddress( IPluginFunction *pCallback, const void *pAddress )
+{
+	if ( UsesWidePawnAddress( pCallback->GetParentContext() ) )
+		pCallback->PushInt64( reinterpret_cast<uintptr_t>( pAddress ) );
+	else
+		pCallback->PushCell( PtrToPawnAddress( pAddress ) );
+}
+
 #if SOURCEPAWN_API_VERSION >= 0x0211
 void MatrixToPawnMatrix(IPluginContext* context, cell_t* matAddr, const matrix3x4_t& mat);
 void PawnMatrixToMatrix(IPluginContext* context, cell_t* matAddr, matrix3x4_t& mat);

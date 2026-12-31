@@ -27,7 +27,7 @@ inline CTakeDamageInfo* Get(IPluginContext* context, const cell_t param) {
 }
 
 cell_t CTakeDamageInfo_Ctor(IPluginContext* context, const cell_t* params) {
-	return PtrToPawnAddress(PawnAddressToPtr(params[1]));
+	return PtrToPawnAddress( ReadPawnAddress( context, params[1] ) );
 }
 
 cell_t GetGlobalDamageInfo(IPluginContext* context, const cell_t* params) {

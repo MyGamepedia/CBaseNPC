@@ -45,6 +45,8 @@ bool ClassnameMatches(const std::string &candidate, const char *pattern)
 
 #if defined _WIN32
 # include <Windows.h>
+#elif defined(__linux__) && defined(__i386__)
+# include <IClientEnvironment.h>
 #endif
 
 CClientEntityManager g_ClientEntityManager;
@@ -52,6 +54,12 @@ CClientEntityManager g_ClientEntityManager;
 #ifndef CBASENPC_CLIENT_TESTS
 SH_DECL_HOOK0(IClientNetworkable, GetClientClass, SH_NOATTRIB, 0, ClientClass*);
 SH_DECL_HOOK0_void(IClientNetworkable, Release, SH_NOATTRIB, 0);
+#if defined(__linux__)
+// GCC also places this override in the primary C_BaseEntity vtable and calls it
+// there, so a hook on the IClientNetworkable subobject alone never sees
+// C_BaseEntity::GetClassname. MSVC only has the IClientNetworkable slot.
+SH_DECL_MANUALHOOK0(ClientEntityGetClientClass, 0, 0, 0, ClientClass*);
+#endif
 SH_DECL_HOOK1_void(IBaseClientDLL, FrameStageNotify, SH_NOATTRIB, 0, ClientFrameStage_t);
 SH_DECL_HOOK0_void(IBaseClientDLL, LevelShutdown, SH_NOATTRIB, 0);
 #endif
@@ -63,7 +71,7 @@ bool CClientEntityManager::Initialize(SourceMod::IGameConfig *gameConfig,
     return true;
   Shutdown();
   // Absence of a client is expected on dedicated and unsupported platforms.
-#if !defined(_WIN32) || defined(_WIN64)
+#if (!defined(_WIN32) && !(defined(__linux__) && defined(__i386__))) || defined(_WIN64)
   return true;
 #else
   if (!engine)
@@ -71,19 +79,28 @@ bool CClientEntityManager::Initialize(SourceMod::IGameConfig *gameConfig,
     if (error && maxlength) snprintf(error, maxlength, "IVEngineServer is not available");
     return false;
   }
+#if defined(_WIN32)
   if (engine->IsDedicatedServer())
   {
     g_pSM->LogMessage(myself, "CBaseNPC client entity subsystem unavailable on dedicated server.");
     return true;
   }
+#endif
   if (!gameConfig)
   {
     if (error && maxlength) snprintf(error, maxlength, "CBaseNPC gamedata is not available");
     return false;
   }
 
-  if (!ResolveClientInterfaces(error, maxlength) ||
-      !ResolvePropertyAccess(gameConfig, error, maxlength))
+  if (!ResolveClientInterfaces(error, maxlength))
+  {
+    Shutdown();
+    return false;
+  }
+  if (!clientDll_)
+    return true;
+
+  if (!ResolvePropertyAccess(gameConfig, error, maxlength))
   {
     Shutdown();
     return false;
@@ -141,6 +158,21 @@ bool CClientEntityManager::ResolveClientInterfaces(char *error, size_t maxlength
     return false;
   }
 
+#elif defined(__linux__) && defined(__i386__)
+	SourceMod::IClientEnvironment *pEnvironment = nullptr;
+	if ( !SM_GET_LATE_IFACE( CLIENTENVIRONMENT, pEnvironment ) )
+	{
+		smutils->Format( error, maxlength, "SourceMod does not provide IClientEnvironment" );
+		return false;
+	}
+
+	// SourceMod already checked the loaded modules before the dedicated flag was set.
+	CreateInterfaceFn clientFactory = pEnvironment->GetClientFactory();
+	if ( !clientFactory )
+		return true;
+#endif
+
+#if defined(_WIN32) || (defined(__linux__) && defined(__i386__))
   clientEntityList_ = static_cast<IClientEntityList *>(
     clientFactory(VCLIENTENTITYLIST_INTERFACE_VERSION, nullptr));
   clientDll_ = static_cast<IBaseClientDLL *>(
@@ -150,19 +182,19 @@ bool CClientEntityManager::ResolveClientInterfaces(char *error, size_t maxlength
 
   if (!clientEntityList_)
   {
-    smutils->Format(error, maxlength, "client.dll does not expose %s",
+    smutils->Format(error, maxlength, "client module does not expose %s",
                     VCLIENTENTITYLIST_INTERFACE_VERSION);
     return false;
   }
   if (!clientTools_)
   {
-    smutils->Format(error, maxlength, "client.dll does not expose %s",
+    smutils->Format(error, maxlength, "client module does not expose %s",
                     VCLIENTTOOLS_INTERFACE_VERSION);
     return false;
   }
   if (!clientDll_)
   {
-    smutils->Format(error, maxlength, "client.dll does not expose %s",
+    smutils->Format(error, maxlength, "client module does not expose %s",
                     CLIENT_DLL_INTERFACE_VERSION);
     return false;
   }
@@ -199,6 +231,18 @@ bool CClientEntityManager::ResolvePropertyAccess(SourceMod::IGameConfig *gameCon
     return false;
   }
 
+#if defined(__linux__) && !defined(CBASENPC_CLIENT_TESTS)
+  int getClientClassOffset = -1;
+  if (!gameConfig->GetOffset("C_BaseEntity::GetClientClass", &getClientClassOffset) ||
+      getClientClassOffset < 0 || getClientClassOffset > 512)
+  {
+    smutils->Format(error, maxlength,
+                    "Missing or implausible C_BaseEntity::GetClientClass vtable offset");
+    return false;
+  }
+  SH_MANUALHOOK_RECONFIGURE(ClientEntityGetClientClass, getClientClassOffset, 0, 0);
+#endif
+
   standardRecvProxies_ = clientDll_->GetStandardRecvProxies();
   if (!standardRecvProxies_)
   {
@@ -213,7 +257,7 @@ bool CClientEntityManager::ResolvePropertyAccess(SourceMod::IGameConfig *gameCon
       !allocPooledString)
   {
     smutils->Format(error, maxlength,
-                    "Could not resolve client.dll AllocPooledString signature");
+                    "Could not resolve client module AllocPooledString signature");
     return false;
   }
 
@@ -988,7 +1032,7 @@ bool CClientEntityManager::AttachRuntime(C_BaseEntity* entity, CBaseNPCRuntimeCl
   auto found = entities_.find(entity);
   if (found == entities_.end() || found->second.deleting || found->second.removeNotified) return false;
   auto& record = found->second;
-  if (record.runtimeClass) return record.runtimeClass == runtime && record.classHook && record.releaseHook;
+  if (record.runtimeClass) return record.runtimeClass == runtime && record.classHook && record.releaseHook && record.primaryClassHook;
   auto net = reinterpret_cast<IClientUnknown*>(entity)->GetClientNetworkable();
   if (!net) return false;
   record.sidecarSize = runtime->SidecarSize();
@@ -1004,10 +1048,15 @@ bool CClientEntityManager::AttachRuntime(C_BaseEntity* entity, CBaseNPCRuntimeCl
 #ifndef CBASENPC_CLIENT_TESTS
   record.classHook = SH_ADD_HOOK(IClientNetworkable, GetClientClass, net, SH_MEMBER(this, &CClientEntityManager::Hook_GetClientClass), false);
   record.releaseHook = SH_ADD_HOOK(IClientNetworkable, Release, net, SH_MEMBER(this, &CClientEntityManager::Hook_Release), false);
+#if defined(__linux__)
+  record.primaryClassHook = SH_ADD_MANUALHOOK(ClientEntityGetClientClass, entity, SH_MEMBER(this, &CClientEntityManager::Hook_GetClientClassPrimary), false);
 #else
-  record.classHook = record.releaseHook = 1;
+  record.primaryClassHook = record.classHook; // The same vtable slot on MSVC.
 #endif
-  if (!record.classHook || !record.releaseHook) { CleanupRuntime(entity); return false; }
+#else
+  record.classHook = record.releaseHook = record.primaryClassHook = 1;
+#endif
+  if (!record.classHook || !record.releaseHook || !record.primaryClassHook) { CleanupRuntime(entity); return false; }
   record.clientClassname = runtime->storage.m_pMapClassname;
   return true;
 }
@@ -1034,8 +1083,11 @@ void CClientEntityManager::CleanupRuntime(C_BaseEntity* entity)
 #ifndef CBASENPC_CLIENT_TESTS
   if (record.classHook) SH_REMOVE_HOOK_ID(record.classHook);
   if (record.releaseHook) SH_REMOVE_HOOK_ID(record.releaseHook);
+#if defined(__linux__)
+  if (record.primaryClassHook) SH_REMOVE_HOOK_ID(record.primaryClassHook);
 #endif
-  record.classHook = record.releaseHook = 0;
+#endif
+  record.classHook = record.releaseHook = record.primaryClassHook = 0;
   if (record.runtimeClass) record.runtimeClass->ReleaseSidecar(record.sidecar);
   record.sidecar = nullptr; record.sidecarSize = 0; record.runtimeClass = nullptr;
 }
@@ -1048,6 +1100,15 @@ ClientClass* CClientEntityManager::Hook_GetClientClass()
     RETURN_META_VALUE(MRES_SUPERCEDE, found->second.runtimeClass->Get());
   RETURN_META_VALUE(MRES_IGNORED, nullptr);
 }
+#if defined(__linux__)
+ClientClass* CClientEntityManager::Hook_GetClientClassPrimary()
+{
+  auto found = entities_.find(META_IFACEPTR(C_BaseEntity));
+  if (found != entities_.end() && found->second.runtimeClass)
+    RETURN_META_VALUE(MRES_SUPERCEDE, found->second.runtimeClass->Get());
+  RETURN_META_VALUE(MRES_IGNORED, nullptr);
+}
+#endif
 void CClientEntityManager::Hook_Release()
 {
   auto entity = META_IFACEPTR(IClientNetworkable)->GetIClientUnknown()->GetBaseEntity();

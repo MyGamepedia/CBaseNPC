@@ -1063,7 +1063,7 @@ IServerNetworkable* CPluginEntityFactory::RecursiveCreate(const char* classname,
 				{
 					if (nextBotFactory->IsRunnable())
 					{
-						nextBotFactory->PushCell(PtrToPawnAddress(pEnt));
+						PushPawnAddress( nextBotFactory, pEnt );
 						cell_t address = 0;
 						nextBotFactory->Execute(&address);
 						createdBot = (INextBot*)PawnAddressToPtr(address);

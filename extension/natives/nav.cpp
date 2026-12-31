@@ -53,7 +53,7 @@ void setup(std::vector<sp_nativeinfo_t>& natives) {
 }
 
 cell_t GetAddress(IPluginContext* context, const cell_t* params) {
-	return PtrToPawnAddress(TheNavMesh);
+	return ReturnPawnAddress( context, params, TheNavMesh );
 }
 
 cell_t IsLoaded(IPluginContext* context, const cell_t* params) {

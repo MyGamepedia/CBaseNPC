@@ -454,7 +454,7 @@ cell_t DisplayDebugText(IPluginContext* context, const cell_t* params) {
 }
 
 cell_t ToolsNextBot(IPluginContext* context, const cell_t* params) {
-	CBaseCombatCharacter* entity = (CBaseCombatCharacter*)PawnAddressToPtr(params[1]);
+	CBaseCombatCharacter* entity = static_cast<CBaseCombatCharacter *>( ReadPawnAddress( context, params[1] ) );
 	if (!entity) {
 		return context->ThrowNativeError("Invalid entity address %x", params[1]);
 	}

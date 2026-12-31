@@ -30,6 +30,42 @@ DEFINEVAR(CBaseAnimating, m_OnIgnite);
 DEFINEVAR(CBaseAnimating, m_nSequence);
 DEFINEVAR(CBaseAnimating, m_flModelScale);
 
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+static uint8_t *s_pEventLimits[2];
+
+//-----------------------------------------------------------------------------
+// Purpose: Write an unaligned cmp immediate and restore the executable mapping.
+//-----------------------------------------------------------------------------
+static bool WriteEventLimit( uint8_t *pImmediate, uint32_t limit )
+{
+	const int codeAccess = SH_MEM_READ | SH_MEM_EXEC;
+	if ( !SourceHook::SetMemAccess( pImmediate, sizeof( limit ), codeAccess | SH_MEM_WRITE ) )
+		return false;
+
+	memcpy( pImmediate, &limit, sizeof( limit ) );
+	return SourceHook::SetMemAccess( pImmediate, sizeof( limit ), codeAccess );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Undo both changes on load failure or unload without replacing other patches.
+//-----------------------------------------------------------------------------
+void CBaseAnimating::RestoreEventLimits()
+{
+	for ( uint8_t *&pImmediate : s_pEventLimits )
+	{
+		if ( !pImmediate )
+			continue;
+
+		uint32_t limit;
+		memcpy( &limit, pImmediate, sizeof( limit ) );
+		if ( limit == 9999 && !WriteEventLimit( pImmediate, 4999 ) )
+			g_pSM->LogError( myself, "Could not restore the animation event limit" );
+
+		pImmediate = nullptr;
+	}
+}
+#endif
+
 bool CBaseAnimating::Init(SourceMod::IGameConfig* config, char* error, size_t maxlength, datamap_t* dataMap)
 {
 	try
@@ -67,10 +103,42 @@ bool CBaseAnimating::Init(SourceMod::IGameConfig* config, char* error, size_t ma
 	OFFSETVAR_SEND(CBaseAnimating, m_nSequence);
 	OFFSETVAR_SEND(CBaseAnimating, m_flModelScale);
 
-	// m_pStudioHdr is in front of m_OnIgnite
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+	static_assert( sizeof( COutputEvent ) == 0x18, "Unexpected BMS animation output ABI" );
+#endif
+	// m_pStudioHdr follows m_OnIgnite.
 	VAR_OFFSET_SET(m_pStudioHdr, VAR_OFFSET(m_OnIgnite) + sizeof(COutputEvent));
 	END_VAR;
 
+#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
+	// GCC duplicated the comparison for wrapping and non-wrapping time ranges.
+	// Check both instructions before changing either one.
+	const char *names[] = { "GetAnimationEvent", "GetAnimationEvent2" };
+	uint8_t *pLimits[2];
+	for ( int index = 0; index < 2; ++index )
+	{
+		void *pAddress = nullptr;
+		if ( !config->GetAddress( names[index], &pAddress ) || !pAddress ||
+			memcmp( static_cast<uint8_t *>( pAddress ) - 3, "\x81\x78\x04\x87\x13\x00\x00", 7 ) != 0 ||
+			( index && pAddress == pLimits[0] ) )
+		{
+			snprintf( error, maxlength, "Unexpected comparison at %s", names[index] );
+			return false;
+		}
+		pLimits[index] = static_cast<uint8_t *>( pAddress );
+	}
+
+	for ( int index = 0; index < 2; ++index )
+	{
+		s_pEventLimits[index] = pLimits[index];
+		if ( !WriteEventLimit( pLimits[index], 9999 ) )
+		{
+			RestoreEventLimits();
+			snprintf( error, maxlength, "Cannot patch %s", names[index] );
+			return false;
+		}
+	}
+#else
 	auto PatchAnimationEventLimit = [&](const char* addressName) -> bool
 	{
 		void* address = nullptr;
@@ -92,11 +160,6 @@ bool CBaseAnimating::Init(SourceMod::IGameConfig* config, char* error, size_t ma
 	};
 
 	if (!PatchAnimationEventLimit("GetAnimationEvent"))
-		return false;
-
-#if SOURCE_ENGINE == SE_BMS && defined(__linux__)
-	// GCC emitted the same comparison twice in BMS Linux.
-	if (!PatchAnimationEventLimit("GetAnimationEvent2"))
 		return false;
 #endif
 

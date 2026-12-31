@@ -128,12 +128,12 @@ cell_t SequenceDuration(IPluginContext* context, const cell_t* params) {
 }
 
 cell_t GetModelPtr(IPluginContext* context, const cell_t* params) {
-	auto entity = Get(context, params[1]);
-	if (!entity) {
+	const int entityIndex = UsesWidePawnAddress( context ) ? 2 : 1;
+	CBaseAnimating *pEntity = Get( context, params[entityIndex] );
+	if ( !pEntity )
 		return 0;
-	}
 
-	return PtrToPawnAddress(entity->GetModelPtr());
+	return ReturnPawnAddress( context, params, pEntity->GetModelPtr() );
 }
 
 cell_t LookupPoseParameter(IPluginContext* context, const cell_t* params) {

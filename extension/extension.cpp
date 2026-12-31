@@ -34,6 +34,9 @@
 #include <windows.h>
 #elif defined(__linux__)
 #include <link.h>
+// dt_common.h defines offsetof through a null dereference, invalid in static_assert.
+#undef offsetof
+#define offsetof( type, member ) __builtin_offsetof( type, member )
 #endif
 
 class CTakeDamageInfoHack;
